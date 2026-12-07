@@ -20,7 +20,7 @@ bridge solves with `uinput` + hidraw.
 | Physical input | `/dev/input/eventX` (evdev) | Raw HID reports via HidSharp |
 | Physical rumble | 5-byte hidraw write `01 00 00 SS WW` | Same 5-byte HID output report |
 | Virtual device | `/dev/uinput` EV_FF device, same VID/PID | ViGEmBus virtual Xbox 360 controller |
-| Hide physical | `EVIOCGRAB` + unlink node | Not possible in userspace (see Limitations) |
+| Hide physical | `EVIOCGRAB` + unlink node | HidHide driver: only `RumbleBridge.exe` (whitelisted) can open the pad |
 | Auto-start on plug | inotify on `/dev` | 500 ms poll loop + logon Scheduled Task |
 
 On Windows the *actual* kernel driver involved is **ViGEmBus** (signed,
@@ -48,11 +48,20 @@ cd usb-gamepad-rumble-bridge-windows
 powershell -ExecutionPolicy Bypass -File packaging\install.ps1
 ```
 
-This downloads/installs ViGEmBus 1.22.0, builds `publish\RumbleBridge.exe`,
-registers an at-logon Scheduled Task, and starts the bridge.
+This downloads/installs ViGEmBus 1.22.0 and HidHide 1.5.230, builds
+`publish\RumbleBridge.exe`, registers an at-logon Scheduled Task, and
+starts the bridge. HidHide is configured to hide the physical pad from
+every app except `RumbleBridge.exe` (cloak on, bridge whitelisted).
 
 Then just plug the pad in. Verify with `Win+R` → `joy.cpl`: you should see
-**Xbox 360 Controller** (in addition to the original USB Gamepad).
+**only** the **Xbox 360 Controller** — the generic USB Gamepad is hidden.
+
+> **Same USB port every time:** HidHide keys on the device instance path,
+> which changes if you move the pad to a different port. If the generic
+> pad reappears after a port change, replug it and re-run
+> `packaging\install.ps1` (or re-hide it with `HidHideCLI --dev-hide`).
+> After first configuring HidHide, unplug/replug the pad once (or restart
+> its device node) for cloaking to take effect on the existing device stack.
 
 ## Usage
 
@@ -114,13 +123,12 @@ stop/disconnect/shutdown).
 
 ## Known limitations
 
-- **The physical pad is not hidden.** Android can `EVIOCGRAB` + unlink the
-  evdev node so the system sees one device. Windows userspace cannot hide a
-  HID device from other apps — that needs a signed kernel filter driver.
-  Practical effect: XInput games use the virtual Xbox pad as Player 1 and
-  ignore the physical pad. DirectInput-only games/obsolete titles may see
-  *two* controllers; pick the Xbox one in their menus, or disable the
-  original in `joy.cpl` Advanced settings for that title.
+- **Hiding needs HidHide + the same USB port.** The physical pad is hidden
+  by the HidHide driver for all processes except the whitelisted
+  `RumbleBridge.exe`. If you move the pad to another USB port, its device
+  instance path changes and it will be visible again until re-hidden
+  (re-run `packaging\install.ps1`). Verified: a non-whitelisted process
+  enumerates **zero** `0810` HID devices while the bridge still works.
 - **Triggers are digital.** Physical L2/R2 are buttons, so Xbox triggers are
   emitted as 0/255. Analogue triggers would need hardware with slider axes.
 - One pad at a time (single-instance lock). Multi-pad support would mean
@@ -133,8 +141,8 @@ dotnet publish src\RumbleBridge\RumbleBridge.csproj -c Release -r win-x64 --self
 ```
 
 Dependencies: `HidSharp` (physical HID), `Nefarius.ViGEm.Client`
-(ViGEmBus user-mode client). Runtime requirement: ViGEmBus driver ≥ 1.17
-(installed by `packaging\install.ps1`).
+(ViGEmBus user-mode client). Runtime requirements: ViGEmBus driver ≥ 1.17
+and HidHide driver (both installed by `packaging\install.ps1`).
 
 ## Troubleshooting
 
@@ -147,5 +155,12 @@ Dependencies: `HidSharp` (physical HID), `Nefarius.ViGEm.Client`
 - **No rumble in a game** — run `--test-rumble` first. If the pad rumbles
   there but not in-game, the game is using the physical DirectInput pad
   instead of XInput, or has rumble disabled in its options.
-- **Game sees two controllers** — expected (see Limitations); choose the
-  Xbox 360 Controller.
+- **Game / joy.cpl sees two controllers** — HidHide cloaking didn't apply
+  to this instance path: replug the pad (same port) once after installing,
+  or re-run `packaging\install.ps1`. Check with
+  `HidHideCLI --dev-list --cloak-state` (expect the `0810:0001` instance
+  listed and `--cloak-on`).
+- **Pad completely gone, no Xbox pad either** — the bridge isn't running
+  (check the Scheduled Task / console window), or you closed its window.
+  The physical pad stays hidden from non-whitelisted apps by design;
+  restart the task `USB Gamepad Rumble Bridge`.

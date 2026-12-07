@@ -8,11 +8,11 @@ namespace RumbleBridge;
 /// forward input physical->virtual and rumble virtual->physical until the
 /// pad is unplugged or the process is asked to stop.
 ///
-/// Windows has no uinput-style "grab + hide the physical node" in userspace
-/// (that would need a signed kernel filter driver). XInput games always
-/// prefer the Xbox pad, so the virtual controller becomes Player 1 and the
-/// physical DirectInput pad is simply ignored by those games. DirectInput-
-/// only games will see both devices — see README "Known limitations".
+/// Hiding the physical pad from other apps is handled by the HidHide
+/// driver (installed/configured by packaging\install.ps1): this process
+/// is the only whitelisted app allowed to open the physical HID device,
+/// everything else (games, joy.cpl, SDL) cannot see it at all — the
+/// Windows equivalent of EVIOCGRAB + unlink on Android.
 /// </summary>
 public sealed class BridgeSession : IDisposable
 {
