@@ -75,6 +75,7 @@ public sealed class BridgeSession : IDisposable
     {
         if (_virtualPad == null) return;
         _running = true;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
 
         byte[] buffer = new byte[64];
         GamepadState last = default;
@@ -96,7 +97,7 @@ public sealed class BridgeSession : IDisposable
                 if (hex != lastDump)
                 {
                     lastDump = hex;
-                    Console.Error.WriteLine($"raw [{n}] {hex}");
+                    Console.Error.WriteLine($"[{sw.ElapsedMilliseconds,7}] raw [{n}] {hex}");
                     if (GamepadState.TryParse(buffer.AsSpan(0, n), out var ds))
                         Console.Error.WriteLine($"    {ds}");
                 }

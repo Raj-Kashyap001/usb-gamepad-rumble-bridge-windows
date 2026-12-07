@@ -8,10 +8,11 @@ namespace RumbleBridge;
 ///
 /// Raw HID input report observed on Windows (8 bytes, first byte = Report ID):
 ///   [0]    Report ID = 0x01
-///   [1]    X axis      (0..255, 128 = centre)
-///   [2]    Y axis      (0..255, 128 = centre)
-///   [3]    Z axis      (0..255, 128 = centre)   <- right stick X on most units
-///   [4]    Rz axis     (0..255, 128 = centre)   <- right stick Y on most units
+///   [1]    X axis      (0..255, 128 = centre)   <- RIGHT stick horizontal
+///   [2]    Y axis      (0..255, 128 = centre)   <- RIGHT stick vertical (0=up)
+///   [3]    Z axis      (0..255, 128 = centre)   <- LEFT stick horizontal
+///   [4]    Rz axis     (0..255, 128 = centre)   <- LEFT stick vertical (0=up)
+///          (stick order verified by live --dump-raw capture)
 ///   [5]    Hat/D-Pad in low nibble (0..7 = direction, 15 = neutral),
 ///          then 12 buttons packed LSB-first across the rest of byte 5
 ///          and byte 6 (Button1 = bit4 of byte5 ... Button12 = bit7 of byte6)

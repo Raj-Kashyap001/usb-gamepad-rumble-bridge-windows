@@ -37,21 +37,31 @@ Physical USB Gamepad (0810:0001)
         01 00 00 SS WW
 ```
 
-## Install
+## Install (one package)
 
-Prerequisite: [.NET 8 SDK](https://dotnet.microsoft.com/download) on PATH
-(`winget install Microsoft.DotNet.SDK.8`), plus administrator approval once
-for the ViGEmBus driver install.
+Download `RumbleBridge-windows-x64.zip` (from `packaging\make-release.ps1`),
+extract it **anywhere writable** (e.g. Downloads — not inside the ZIP,
+not Program Files), then right-click **`Install.ps1` → Run with PowerShell**
+and approve the UAC prompts. That's the whole install:
+
+1. ViGEmBus driver (virtual Xbox 360 controllers)
+2. HidHide driver (hides the physical pad from all apps except the bridge)
+3. Bridge build (self-contained `RumbleBridge.exe` is bundled; the
+   installer only builds from source if the bundled exe is missing/stale,
+   installing a user-local .NET 8 SDK automatically in that case)
+4. HidHide rules for your pad found on the *current* USB port
+5. Hidden auto-start at logon (no console window; log at `publish\rumble-bridge.log`)
+6. Verification summary (driver / Xbox pad / hiding checks)
+
+From a clone it is the same thing:
 
 ```powershell
-cd usb-gamepad-rumble-bridge-windows
-powershell -ExecutionPolicy Bypass -File packaging\install.ps1
+powershell -ExecutionPolicy Bypass -File .\Install.ps1
 ```
 
-This downloads/installs ViGEmBus 1.22.0 and HidHide 1.5.230, builds
-`publish\RumbleBridge.exe`, registers an at-logon Scheduled Task, and
-starts the bridge. HidHide is configured to hide the physical pad from
-every app except `RumbleBridge.exe` (cloak on, bridge whitelisted).
+Uninstall (removes auto-start + unhides the pad; signed drivers are left
+for other apps unless you remove them in Settings > Apps): right-click
+`Uninstall.ps1` → Run with PowerShell.
 
 Then just plug the pad in. Verify with `Win+R` → `joy.cpl`: you should see
 **only** the **Xbox 360 Controller** — the generic USB Gamepad is hidden.
@@ -161,6 +171,6 @@ and HidHide driver (both installed by `packaging\install.ps1`).
   `HidHideCLI --dev-list --cloak-state` (expect the `0810:0001` instance
   listed and `--cloak-on`).
 - **Pad completely gone, no Xbox pad either** — the bridge isn't running
-  (check the Scheduled Task / console window), or you closed its window.
-  The physical pad stays hidden from non-whitelisted apps by design;
-  restart the task `USB Gamepad Rumble Bridge`.
+  (it runs hidden; check the `USB Gamepad Rumble Bridge` task state and
+  `publish\rumble-bridge.log`). The physical pad stays hidden from
+  non-whitelisted apps by design; restart the task.

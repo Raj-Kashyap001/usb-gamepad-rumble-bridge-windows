@@ -17,7 +17,13 @@ namespace RumbleBridge;
 ///   Select/Start    -> Back/Start
 ///   L3/R3           -> Left/Right Thumb click
 ///   Hat             -> D-Pad
-///   Axes X/Y        -> Left stick,  Z/Rz -> Right stick
+///   Axes X/Y        -> Right stick, Z/Rz -> Left stick
+///
+/// NOTE (verified by --dump-raw capture): this pad's descriptor presents
+/// the RIGHT stick axes first (bytes 1-2) and the LEFT stick second
+/// (bytes 3-4) — the opposite of the usual X/Y=left, Z/Rz=right order.
+/// Within each pair: first byte = horizontal (0=left, 255=right),
+/// second byte = vertical (0=up, 255=down).
 /// </summary>
 public static class XboxMapper
 {
@@ -25,15 +31,20 @@ public static class XboxMapper
     public static short AxisToThumb(byte v)
     {
         int centered = v - 128;                 // -128..127
-        return (short)(centered * 257);         // scale to full 16-bit range
+        return ClampThumb(centered * 257);      // scale to full 16-bit range
     }
+
+    private static short ClampThumb(int v) =>
+        (short)Math.Clamp(v, short.MinValue, short.MaxValue);
 
     public static void Apply(IXbox360Controller pad, in GamepadState s)
     {
-        pad.SetAxisValue(Xbox360Axis.LeftThumbX, AxisToThumb(s.X));
-        pad.SetAxisValue(Xbox360Axis.LeftThumbY, AxisToThumbInverted(s.Y));
-        pad.SetAxisValue(Xbox360Axis.RightThumbX, AxisToThumb(s.Z));
-        pad.SetAxisValue(Xbox360Axis.RightThumbY, AxisToThumbInverted(s.Rz));
+        // Swapped pairs (see class doc): bytes 3-4 (Z/Rz) are the physical
+        // LEFT stick, bytes 1-2 (X/Y) are the physical RIGHT stick.
+        pad.SetAxisValue(Xbox360Axis.LeftThumbX, AxisToThumb(s.Z));
+        pad.SetAxisValue(Xbox360Axis.LeftThumbY, AxisToThumbInverted(s.Rz));
+        pad.SetAxisValue(Xbox360Axis.RightThumbX, AxisToThumb(s.X));
+        pad.SetAxisValue(Xbox360Axis.RightThumbY, AxisToThumbInverted(s.Y));
 
         pad.SetButtonState(Xbox360Button.A, s.BtnA);
         pad.SetButtonState(Xbox360Button.B, s.BtnB);
@@ -63,5 +74,5 @@ public static class XboxMapper
     // HID Y grows downwards (128 centre, 0 = up on most descriptors);
     // XInput thumb Y grows upwards. Invert AFTER centring so 128 maps to
     // exactly 0 (inverting the raw byte first gives 127 -> -257 bias).
-    public static short AxisToThumbInverted(byte v) => (short)(-(v - 128) * 257);
+    public static short AxisToThumbInverted(byte v) => ClampThumb(-(v - 128) * 257);
 }
