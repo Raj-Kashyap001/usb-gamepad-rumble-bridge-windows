@@ -1,0 +1,4 @@
+publish/
+src/RumbleBridge/bin/
+src/RumbleBridge/obj/
+*.user
