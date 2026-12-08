@@ -21,7 +21,7 @@ bridge solves with `uinput` + hidraw.
 | Physical rumble | 5-byte hidraw write `01 00 00 SS WW` | Same 5-byte HID output report |
 | Virtual device | `/dev/uinput` EV_FF device, same VID/PID | ViGEmBus virtual Xbox 360 controller |
 | Hide physical | `EVIOCGRAB` + unlink node | HidHide driver: only `RumbleBridge.exe` (whitelisted) can open the pad |
-| Auto-start on plug | inotify on `/dev` | 500 ms poll loop + logon Scheduled Task |
+| Auto-start on plug | inotify on `/dev` | 500 ms poll loop inside a Windows Service (boot) + tray toast agent at logon |
 
 On Windows the *actual* kernel driver involved is **ViGEmBus** (signed,
 by Nefarius): it creates virtual gamepads that XInput treats as real Xbox
@@ -50,7 +50,9 @@ and approve the UAC prompts. That's the whole install:
    installer only builds from source if the bundled exe is missing/stale,
    installing a user-local .NET 8 SDK automatically in that case)
 4. HidHide rules for your pad found on the *current* USB port
-5. Hidden auto-start at logon (no console window; log at `publish\rumble-bridge.log`)
+5. Windows Service `RumbleBridge` (auto-start at boot, no window ever;
+   log at `publish\rumble-bridge.log`) + tray notification agent at logon
+   (toast on pad connect/disconnect; log at `publish\notifications.log`)
 6. Verification summary (driver / Xbox pad / hiding checks)
 
 From a clone it is the same thing:
@@ -83,14 +85,35 @@ RumbleBridge [options]
   --dump-raw       Print raw HID reports + decoded state (button-mapping calibration)
   --test-rumble    Rumble strong 1s, weak 1s, both, ramp; then stop and exit
   --list           Show the matching HID device and exit
+  --service        Run as Windows Service (auto when started by SCM)
   -v, --verbose    Log every rumble packet written to the pad
   -h, --help
 ```
 
-Leave it running (the Scheduled Task does this at every logon) and
-plug/unplug the pad freely — it bridges on plug, stops the motors and
-tears down the virtual pad on unplug, and re-bridges on the next plug,
-exactly like the Android daemon.
+The Windows Service does this automatically from boot; plug/unplug the
+pad freely — it bridges on plug (with a **"Gamepad connected"** toast
+with gamepad icon), stops the motors and tears down the virtual pad on
+unplug (**"Gamepad disconnected"** toast), and re-bridges on the next
+plug, exactly like the Android daemon. This pad has no Home button, so
+**Right Alt acts as the Xbox Guide button** (the tray agent watches the
+keyboard in your session and forwards it to the service).
+
+### Resource usage
+
+Measured on the dev machine (service + agent running, pad connected, idle):
+
+| Component | Private memory | Working set* | CPU idle (15 s sample) |
+|---|---|---|---|
+| `RumbleBridge` service | 11.7 MB | 37.4 MB | 0.00% of one core |
+| Notifications agent | 12.9 MB | 63.3 MB | ~0.5% of one core (50 ms key poll) |
+| ViGEmBus + HidHide drivers | kernel, a few MB pool | — | ~0 |
+
+\* Working set counts shared .NET/WinForms runtime pages in both
+processes; private memory is the true per-process footprint
+(**~25 MB total**). While playing, forwarding adds <1% of one core
+(per-report work is a few dozen field copies + one ViGEm submit).
+The supervisor polls for the pad at 2 Hz only while it's absent, and
+the session loop wakes at 10 Hz for the Guide-button tick.
 
 ### Testing rumble without a game
 
@@ -103,6 +126,9 @@ the same packets the Android bridge sends (`01 00 00 FF 00`, `01 00 00 00 FF`,
 `01 00 00 00 00`).
 
 ### Calibrating the button mapping
+
+Icon: Xbox controller illustration from Wikimedia Commons
+(`File:Xbox Controller.svg`, CC0 — thank you, OpenClipart contributors).
 
 Generic `0810:0001` clones come in a few bit-layout variants. If a button
 does the wrong thing in games:
@@ -148,6 +174,7 @@ stop/disconnect/shutdown).
 
 ```powershell
 dotnet publish src\RumbleBridge\RumbleBridge.csproj -c Release -r win-x64 --self-contained true -o publish
+dotnet publish src\RumbleBridge.Notifications\RumbleBridge.Notifications.csproj -c Release -r win-x64 --self-contained true -o publish
 ```
 
 Dependencies: `HidSharp` (physical HID), `Nefarius.ViGEm.Client`
@@ -170,7 +197,8 @@ and HidHide driver (both installed by `packaging\install.ps1`).
   or re-run `packaging\install.ps1`. Check with
   `HidHideCLI --dev-list --cloak-state` (expect the `0810:0001` instance
   listed and `--cloak-on`).
-- **Pad completely gone, no Xbox pad either** — the bridge isn't running
-  (it runs hidden; check the `USB Gamepad Rumble Bridge` task state and
-  `publish\rumble-bridge.log`). The physical pad stays hidden from
-  non-whitelisted apps by design; restart the task.
+- **Pad completely gone, no Xbox pad either** — the service isn't running
+  (check `Get-Service RumbleBridge`, `publish\rumble-bridge.log`, and that
+  the tray agent is running). The physical pad stays hidden from
+  non-whitelisted apps by design; restart the service
+  (`Restart-Service RumbleBridge`, admin).

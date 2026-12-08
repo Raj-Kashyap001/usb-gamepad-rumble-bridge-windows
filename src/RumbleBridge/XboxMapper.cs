@@ -37,7 +37,7 @@ public static class XboxMapper
     private static short ClampThumb(int v) =>
         (short)Math.Clamp(v, short.MinValue, short.MaxValue);
 
-    public static void Apply(IXbox360Controller pad, in GamepadState s)
+    public static void Apply(IXbox360Controller pad, in GamepadState s, bool guidePressed = false)
     {
         // Swapped pairs (see class doc): bytes 3-4 (Z/Rz) are the physical
         // LEFT stick, bytes 1-2 (X/Y) are the physical RIGHT stick.
@@ -56,6 +56,8 @@ public static class XboxMapper
 
         pad.SetButtonState(Xbox360Button.Back, s.BtnSelect);
         pad.SetButtonState(Xbox360Button.Start, s.BtnStart);
+        // No physical Home button on this pad: Right Alt (via agent -> GuideInput).
+        pad.SetButtonState(Xbox360Button.Guide, guidePressed);
         pad.SetButtonState(Xbox360Button.LeftThumb, s.BtnL3);
         pad.SetButtonState(Xbox360Button.RightThumb, s.BtnR3);
 

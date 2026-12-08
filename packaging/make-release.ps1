@@ -25,12 +25,14 @@ $PublishDir = Join-Path $Stage 'publish'
 & $dotnetPath publish (Join-Path $Root 'src\RumbleBridge\RumbleBridge.csproj') `
     -c Release -r win-x64 --self-contained true -o $PublishDir
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed." }
-Copy-Item (Join-Path $PSScriptRoot 'run-bridge.ps1') (Join-Path $PublishDir 'run-bridge.ps1') -Force
+& $dotnetPath publish (Join-Path $Root 'src\RumbleBridge.Notifications\RumbleBridge.Notifications.csproj') `
+    -c Release -r win-x64 --self-contained true -o $PublishDir
+if ($LASTEXITCODE -ne 0) { throw "dotnet publish (notifications) failed." }
 
 Write-Host "==> Staging installer + docs..."
 New-Item -ItemType Directory -Force -Path (Join-Path $Stage 'packaging') | Out-Null
 Copy-Item (Join-Path $Root 'Install.ps1'), (Join-Path $Root 'Uninstall.ps1'), (Join-Path $Root 'README.md') -Destination $Stage -Force
-Copy-Item (Join-Path $PSScriptRoot 'install.ps1'), (Join-Path $PSScriptRoot 'uninstall.ps1'), (Join-Path $PSScriptRoot 'run-bridge.ps1') -Destination (Join-Path $Stage 'packaging') -Force
+Copy-Item (Join-Path $PSScriptRoot 'install.ps1'), (Join-Path $PSScriptRoot 'uninstall.ps1') -Destination (Join-Path $Stage 'packaging') -Force
 
 if (Test-Path $Zip) { Remove-Item $Zip -Force }
 Compress-Archive -Path "$Stage\*" -DestinationPath $Zip -CompressionLevel Optimal

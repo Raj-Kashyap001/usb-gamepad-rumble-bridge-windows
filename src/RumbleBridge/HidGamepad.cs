@@ -147,6 +147,10 @@ public sealed class HidGamepad : IDisposable
         {
             _device = dev;
             _stream = dev.Open();
+            // Short read timeout so the session loop wakes ~10x/sec even
+            // when the pad is idle — needed to poll the Guide (Right Alt)
+            // state supplied by the notification agent.
+            try { _stream.ReadTimeout = 100; } catch { /* timeout support is best-effort */ }
             status = $"{dev.ProductName} (in={dev.GetMaxInputReportLength()} out={dev.GetMaxOutputReportLength()}) path={dev.DevicePath}";
             return true;
         }
@@ -158,7 +162,11 @@ public sealed class HidGamepad : IDisposable
         }
     }
 
-    /// <summary>Blocking read of one input report. Returns false on disconnect/error.</summary>
+    /// <summary>
+    /// Read one input report with a short timeout (see Open).
+    /// Returns false only on disconnect/error; a timeout returns true
+    /// with bytesRead == 0 so callers can tick (e.g. poll Guide state).
+    /// </summary>
     public bool ReadReport(Span<byte> buffer, out int bytesRead)
     {
         bytesRead = 0;
@@ -166,7 +174,12 @@ public sealed class HidGamepad : IDisposable
         try
         {
             bytesRead = _stream.Read(buffer);
-            return bytesRead > 0;
+            return true;
+        }
+        catch (TimeoutException)
+        {
+            bytesRead = 0;
+            return true;
         }
         catch (Exception)
         {

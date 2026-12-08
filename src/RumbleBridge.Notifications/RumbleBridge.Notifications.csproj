@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- GUI subsystem (WinExe): no console window at logon, ever. -->
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <RootNamespace>RumbleBridge.Notifications</RootNamespace>
+    <AssemblyName>RumbleBridge.Notifications</AssemblyName>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Toast app-logo image (file:// URI in toast XML). -->
+    <None Include="app.png" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

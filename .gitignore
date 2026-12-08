@@ -1,4 +1,6 @@
 publish/
-src/RumbleBridge/bin/
-src/RumbleBridge/obj/
+dist/
+**/bin/
+**/obj/
 *.user
+*.log

@@ -9,7 +9,12 @@ namespace RumbleBridge;
 ///      reliable plug event for HID, polling is the standard approach)
 ///   - when plugged: bridge physical -> virtual Xbox 360 + rumble back
 ///   - when unplugged: stop motors, tear down virtual pad, wait silently
-///   - on Ctrl+C / SIGTERM: stop motors and exit cleanly
+///   - on Ctrl+C / service stop: stop motors and exit cleanly
+///
+/// Runs either interactively (console, for testing) or as a Windows
+/// Service (`--service`, or automatically when started by the Service
+/// Control Manager) — the service is the installed default: no window,
+/// starts at boot.
 /// </summary>
 internal static class Program
 {
@@ -20,17 +25,22 @@ internal static class Program
     private static BridgeSession? _currentSession;
     private static readonly object _sessionLock = new();
 
+    internal static void RequestStop()
+    {
+        _running = false;
+        lock (_sessionLock) _currentSession?.Stop();
+    }
+
     private static void OnSignal(object? sender, ConsoleCancelEventArgs e)
     {
         e.Cancel = true;
-        _running = false;
-        lock (_sessionLock) _currentSession?.Stop();
+        RequestStop();
     }
 
     private static int Main(string[] args)
     {
         ushort vid = DefaultVid, pid = DefaultPid;
-        bool verbose = false, dumpRaw = false, testRumble = false, listOnly = false;
+        bool verbose = false, dumpRaw = false, testRumble = false, listOnly = false, serviceMode = false;
 
         for (int i = 0; i < args.Length; i++)
         {
@@ -44,6 +54,7 @@ internal static class Program
                 case "--dump-raw": dumpRaw = true; verbose = true; break;
                 case "--test-rumble": testRumble = true; break;
                 case "--list": listOnly = true; break;
+                case "--service": serviceMode = true; break;
                 case "-h" or "--help":
                     Console.WriteLine(
                         "Usage: RumbleBridge [options]\n" +
@@ -52,11 +63,13 @@ internal static class Program
                         "  --dump-raw       Print raw HID reports + decoded state (mapping calibration)\n" +
                         "  --test-rumble    Rumble strong 1s, weak 1s, both 1s, then stop; exit\n" +
                         "  --list           List matching HID devices and exit\n" +
+                        "  --service        Run as Windows Service (auto when started by SCM)\n" +
                         "  -v, --verbose    Log rumble packets and submit errors\n" +
                         "  -h, --help       Show this help\n\n" +
-                        "Run it once and leave it running: plug the pad in at any time and it\n" +
-                        "automatically appears as an Xbox 360 controller with rumble.\n" +
-                        "Install packaging\\install.ps1 to also auto-start it at logon.");
+                        "Installed form is a Windows Service (no window, auto-start at boot):\n" +
+                        "plug the pad in at any time and it automatically appears as an\n" +
+                        "Xbox 360 controller with rumble. Run Install.ps1 to set that up.\n" +
+                        "Running interactively here is for testing only.");
                     return 0;
                 default:
                     Console.Error.WriteLine($"rumble_bridge: unknown option {args[i]} (try --help)");
@@ -82,7 +95,27 @@ internal static class Program
         if (testRumble)
             return TestRumble(vid, pid);
 
+        if (serviceMode || !Environment.UserInteractive)
+        {
+            using var service = new BridgeService(vid, pid, verbose, dumpRaw);
+            System.ServiceProcess.ServiceBase.Run(service);
+            return 0;
+        }
+
+        Console.CancelKeyPress += OnSignal;
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => RequestStop();
+        // Ctrl+Break / SIGTERM arrive via ProcessExit on modern .NET for console apps.
+
+        return RunSupervisor(vid, pid, verbose, dumpRaw);
+    }
+
+    /// <summary>Supervisor loop shared by console and service modes.</summary>
+    internal static int RunSupervisor(ushort vid, ushort pid, bool verbose, bool dumpRaw)
+    {
+        _running = true;
+
         // Single-instance lock (Mutex equivalent of Android flock lockfile).
+        // Global namespace so console and service instances exclude each other.
         using var mutex = new Mutex(initiallyOwned: false, "Global\\RumbleBridge_0810_0001");
         bool owned;
         try { owned = mutex.WaitOne(0); }
@@ -93,13 +126,9 @@ internal static class Program
             return 1;
         }
 
-        Console.CancelKeyPress += OnSignal;
-        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
-        {
-            _running = false;
-            lock (_sessionLock) _currentSession?.Stop();
-        };
-        // Ctrl+Break / SIGTERM arrive via ProcessExit on modern .NET for console apps.
+        // Right-Alt-as-Guide feed from the notification agent (session 0
+        // service cannot see keyboard input itself).
+        GuideInput.StartServer();
 
         bool loggedWaiting = false;
         while (_running)
@@ -126,12 +155,16 @@ internal static class Program
 
             if (session.Open())
             {
+                NotificationClient.Send("connected");
                 session.Run();
                 bool wasDisconnect = session.Disconnected;
                 session.Dispose();
                 lock (_sessionLock) _currentSession = null;
                 if (wasDisconnect && _running)
+                {
                     Console.Error.WriteLine("rumble_bridge: physical gamepad disconnected");
+                    NotificationClient.Send("disconnected");
+                }
             }
             else
             {

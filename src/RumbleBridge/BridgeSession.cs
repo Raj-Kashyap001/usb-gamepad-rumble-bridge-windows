@@ -80,7 +80,12 @@ public sealed class BridgeSession : IDisposable
         byte[] buffer = new byte[64];
         GamepadState last = default;
         bool haveLast = false;
+        bool lastGuide = false;
         string lastDump = "";
+
+        bool CurrentGuide() =>
+            GuideInput.Pressed ||
+            (Environment.UserInteractive && (GetAsyncKeyState(VkRMenu) & 0x8000) != 0);
 
         while (_running)
         {
@@ -89,7 +94,19 @@ public sealed class BridgeSession : IDisposable
                 Disconnected = true;
                 break;
             }
-            if (n == 0) continue;
+            if (n == 0)
+            {
+                // Read timeout tick (~10 Hz): apply Guide (Right Alt)
+                // transitions even when the pad sends no reports.
+                bool guide = CurrentGuide();
+                if (haveLast && guide != lastGuide)
+                {
+                    try { XboxMapper.Apply(_virtualPad, last, guide); }
+                    catch { Disconnected = true; break; }
+                    lastGuide = guide;
+                }
+                continue;
+            }
 
             if (_dumpRaw)
             {
@@ -109,9 +126,10 @@ public sealed class BridgeSession : IDisposable
             // Submit on change only for buttons would miss stick drift; submit
             // every report (HID pads poll at ~125 Hz, ViGEm handles this fine).
             // Axes are always forwarded; identical input reports are cheap.
+            bool guideNow = CurrentGuide();
             try
             {
-                XboxMapper.Apply(_virtualPad, state);
+                XboxMapper.Apply(_virtualPad, state, guideNow);
             }
             catch (Exception ex)
             {
@@ -122,16 +140,23 @@ public sealed class BridgeSession : IDisposable
 
             last = state;
             haveLast = true;
+            lastGuide = guideNow;
         }
-
-        _ = haveLast;
-        _ = last;
     }
+
+    private const int VkRMenu = 0xA5;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
 
     public void Stop()
     {
         _running = false;
         _ff.StopAll();
+        // Close the HID stream so a thread blocked in ReadReport (service
+        // stop / shutdown) wakes up and the Run loop can exit promptly.
+        // Dispose() afterwards is idempotent via HidGamepad.Close().
+        try { _pad.Close(); } catch { /* ignore */ }
     }
 
     public void Dispose()
