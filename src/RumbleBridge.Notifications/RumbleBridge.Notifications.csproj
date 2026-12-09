@@ -15,8 +15,13 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- Toast app-logo image (file:// URI in toast XML). -->
+    <!-- Identity icon file for the AUMID shortcut / IconUri, plus toast
+         images kept for reference (file:// toast images do not render on
+         current Windows builds; the identity icon below is the supported
+         route — see Program.cs). -->
+    <None Include="app.ico" CopyToOutputDirectory="PreserveNewest" />
     <None Include="app.png" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="hero.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

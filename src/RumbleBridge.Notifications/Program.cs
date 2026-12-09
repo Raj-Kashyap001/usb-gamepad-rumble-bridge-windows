@@ -1,4 +1,5 @@
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32;
 using Windows.Data.Xml.Dom;
@@ -39,6 +40,7 @@ internal static class Program
 
         Log("agent starting");
         RegisterAppId();
+        EnsureStartMenuShortcut();
 
         Application.EnableVisualStyles();
         var context = new AgentContext();
@@ -93,9 +95,14 @@ internal static class Program
         try
         {
             string exePath = Environment.ProcessPath ?? Application.ExecutablePath;
+            // IconUri must point at the .ico FILE (verified live: pointing
+            // it at the .exe left the toast header icon blank). The .ico is
+            // copied beside the exe by the project (None app.ico).
+            string icoPath = Path.Combine(AppContext.BaseDirectory, "app.ico");
+            string iconUri = File.Exists(icoPath) ? icoPath : exePath;
             using var key = Registry.CurrentUser.CreateSubKey($@"Software\Classes\AppUserModelId\{AppId}");
             key.SetValue("DisplayName", "Rumble Bridge");
-            key.SetValue("IconUri", exePath);
+            key.SetValue("IconUri", iconUri);
             key.SetValue("ShowInSettings", 0);
         }
         catch (Exception ex)
@@ -104,25 +111,77 @@ internal static class Program
         }
     }
 
-    internal static void ShowToast(string title, string body)
+    /// <summary>
+    /// Per Microsoft Learn ("How to enable desktop toast notifications
+    /// through an AppUserModelID"): Windows resolves a desktop toast's
+    /// display name and icon from a Start Menu shortcut carrying
+    /// System.AppUserModel.ID. Create/refresh that shortcut every start
+    /// (self-healing if the folder moved); the target exe's embedded icon
+    /// (green Xbox controller) becomes the toast header icon.
+    /// Local file:// &lt;image&gt; payloads (appLogoOverride/hero) do not
+    /// render on current Windows builds — verified empirically — so the
+    /// toast XML deliberately carries no &lt;image&gt; elements.
+    /// </summary>
+    private static void EnsureStartMenuShortcut()
     {
-        // Gamepad app-logo image override next to the text (app.png beside the exe).
-        string imageXml = "";
+        IShellLinkW? shellLink = null;
+        var propVar = new PROPVARIANT { vt = 31 }; // VT_LPWSTR
         try
         {
-            string pngPath = Path.Combine(AppContext.BaseDirectory, "app.png");
-            if (File.Exists(pngPath))
-            {
-                string uri = new Uri(pngPath).AbsoluteUri;
-                imageXml = $"<image id=\"1\" placement=\"appLogoOverride\" src=\"{uri}\"/>";
-            }
-        }
-        catch { /* icon is best-effort */ }
+            string exePath = Environment.ProcessPath ?? Application.ExecutablePath;
+            string programsDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                @"Microsoft\Windows\Start Menu\Programs");
+            Directory.CreateDirectory(programsDir);
+            string shortcutPath = Path.Combine(programsDir, "Rumble Bridge.lnk");
 
+            shellLink = (IShellLinkW)new ShellLink();
+            shellLink.SetPath(exePath);
+            shellLink.SetArguments("");
+            shellLink.SetDescription("Rumble Bridge");
+            shellLink.SetWorkingDirectory(AppContext.BaseDirectory);
+            shellLink.SetIconLocation(exePath, 0);
+
+            var propStore = (IPropertyStore)shellLink;
+            propVar.pwszVal = Marshal.StringToCoTaskMemUni(AppId);
+            propStore.SetValue(ref PKEY_AppUserModel_ID, ref propVar);
+            propStore.Commit(); // must commit BEFORE Save so the property is on disk
+
+            var persist = (IPersistFile)shellLink;
+            persist.Save(shortcutPath, true);
+            Log($"shortcut ensured: {shortcutPath}");
+        }
+        catch (Exception ex)
+        {
+            Log($"shortcut create failed: {ex.GetType().Name}: {ex.Message}");
+        }
+        finally
+        {
+            PropVariantClear(ref propVar);
+            if (shellLink != null) Marshal.ReleaseComObject(shellLink);
+        }
+    }
+
+    private static PROPERTYKEY PKEY_AppUserModel_ID = new()
+    {
+        fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"),
+        pid = 5,
+    };
+
+    [System.Runtime.InteropServices.DllImport("ole32.dll")]
+    private static extern int PropVariantClear(ref PROPVARIANT pvar);
+
+    internal static void ShowToast(string title, string body)
+    {
+        // No <image> elements: file:// toast images (appLogoOverride/hero)
+        // do not render on current Windows builds (verified with live
+        // screenshots — the slot renders blank). The Xbox icon shown in
+        // the toast comes from the app identity instead: the Start Menu
+        // shortcut with our AUMID (EnsureStartMenuShortcut, per Microsoft
+        // Learn) whose target exe carries the embedded Xbox icon.
         string xmlText =
             "<toast><visual><binding template=\"ToastGeneric\">" +
             $"<text id=\"1\">{Escape(title)}</text><text id=\"2\">{Escape(body)}</text>" +
-            $"{imageXml}" +
             "</binding></visual>" +
             "<audio src=\"ms-winsoundevent:Notification.Default\"/></toast>";
         var xml = new XmlDocument();
@@ -253,4 +312,79 @@ internal sealed class AgentContext : ApplicationContext
         }
         base.Dispose(disposing);
     }
+}
+
+// --- COM interop for shortcut creation (Microsoft Learn desktop-toast sample) ---
+
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+internal struct PROPERTYKEY
+{
+    public Guid fmtid;
+    public uint pid;
+}
+
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+internal struct PROPVARIANT
+{
+    public ushort vt;
+    public ushort wReserved1;
+    public ushort wReserved2;
+    public ushort wReserved3;
+    public IntPtr pwszVal;
+}
+
+[System.Runtime.InteropServices.ComImport]
+[System.Runtime.InteropServices.Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99")]
+[System.Runtime.InteropServices.InterfaceType(System.Runtime.InteropServices.ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IPropertyStore
+{
+    void GetCount(out uint count);
+    void GetAt(uint i, out PROPERTYKEY pkey);
+    void GetValue(ref PROPERTYKEY key, out PROPVARIANT pv);
+    void SetValue(ref PROPERTYKEY key, ref PROPVARIANT pv);
+    void Commit();
+}
+
+[System.Runtime.InteropServices.ComImport]
+[System.Runtime.InteropServices.Guid("000214F9-0000-0000-C000-000000000046")]
+[System.Runtime.InteropServices.InterfaceType(System.Runtime.InteropServices.ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IShellLinkW
+{
+    void GetPath([System.Runtime.InteropServices.Out, System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] StringBuilder pszFile, int cchMaxPath, IntPtr pfd, uint fFlags);
+    void GetIDList(out IntPtr ppidl);
+    void SetIDList(IntPtr pidl);
+    void GetDescription([System.Runtime.InteropServices.Out, System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] StringBuilder pszName, int cchMaxName);
+    void SetDescription([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string pszName);
+    void GetWorkingDirectory([System.Runtime.InteropServices.Out, System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] StringBuilder pszDir, int cchMaxPath);
+    void SetWorkingDirectory([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string pszDir);
+    void GetArguments([System.Runtime.InteropServices.Out, System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] StringBuilder pszArgs, int cchMaxPath);
+    void SetArguments([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string pszArgs);
+    void GetHotkey(out short pwHotkey);
+    void SetHotkey(short wHotkey);
+    void GetShowCmd(out int piShowCmd);
+    void SetShowCmd(int iShowCmd);
+    void GetIconLocation([System.Runtime.InteropServices.Out, System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] StringBuilder pszIconPath, int cchIconPath, out int piIcon);
+    void SetIconLocation([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string pszIconPath, int iIcon);
+    void SetRelativePath([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string pszPathRel, uint dwReserved);
+    int Resolve(IntPtr hwnd, uint flags);
+    void SetPath([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string pszFile);
+}
+
+[System.Runtime.InteropServices.ComImport]
+[System.Runtime.InteropServices.Guid("0000010B-0000-0000-C000-000000000046")]
+[System.Runtime.InteropServices.InterfaceType(System.Runtime.InteropServices.ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IPersistFile
+{
+    void GetClassID(out Guid pClassID);
+    [System.Runtime.InteropServices.PreserveSig] int IsDirty();
+    void Load([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string pszFileName, uint dwMode);
+    void Save([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string pszFileName, [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)] bool fRemember);
+    void SaveCompleted(IntPtr pstm);
+    void GetCurFile(IntPtr ppszFileName);
+}
+
+[System.Runtime.InteropServices.ComImport]
+[System.Runtime.InteropServices.Guid("00021401-0000-0000-C000-000000000046")]
+internal class ShellLink
+{
 }
