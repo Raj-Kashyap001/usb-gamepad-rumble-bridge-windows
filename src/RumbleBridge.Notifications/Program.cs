@@ -13,10 +13,14 @@ namespace RumbleBridge.Notifications;
 /// and shows a Windows toast for each:
 ///
 ///   connected:     "Gamepad connected — Forwarding input as Xbox 360 Controller"
-///   disconnected:  "Gamepad disconnected — Plug in again to reconnect"
+///   disconnected:  "Gamepad disconnected — The gamepad has been disconnected."
 ///
 /// Also shows a tray icon (right-click → Exit) so it's obvious it's
 /// running. Logs to notifications.log beside the exe.
+///
+/// IMPORTANT: this app is tray-only. It uses <see cref="ApplicationContext"/>
+/// and creates NO Form — a hidden Form is still a visible top-level window
+/// (opacity 0) and shows up as a blank entry in Alt-Tab.
 /// </summary>
 internal static class Program
 {
@@ -37,16 +41,16 @@ internal static class Program
         RegisterAppId();
 
         Application.EnableVisualStyles();
-        var form = new AgentForm();
+        var context = new AgentContext();
         // Pipe listener on a background thread; marshals toasts to the UI thread.
-        var pipeThread = new Thread(() => PipeLoop(form)) { IsBackground = true, Name = "NotifyPipe" };
+        var pipeThread = new Thread(() => PipeLoop(context)) { IsBackground = true, Name = "NotifyPipe" };
         pipeThread.Start();
-        Application.Run(form);
+        Application.Run(context);
         try { mutex.ReleaseMutex(); } catch { /* not owned */ }
         Log("agent exiting");
     }
 
-    private static void PipeLoop(AgentForm form)
+    private static void PipeLoop(AgentContext context)
     {
         while (true)
         {
@@ -71,7 +75,7 @@ internal static class Program
                     if (title != null)
                     {
                         Log($"event={kind} -> toast: {title} / {body}");
-                        form.ShowToastOnUiThread(title, body!);
+                        context.ShowToastOnUiThread(title, body!);
                     }
                 }
             }
@@ -141,27 +145,31 @@ internal static class Program
     }
 }
 
-/// <summary>Hidden form hosting the tray icon and toast dispatch.</summary>
-internal sealed class AgentForm : Form
+/// <summary>
+/// Tray-only application context: owns the NotifyIcon and the Right-Alt
+/// poll timer, but creates no Form and therefore no Alt-Tab window.
+/// </summary>
+internal sealed class AgentContext : ApplicationContext
 {
     private readonly NotifyIcon _tray;
     private readonly System.Windows.Forms.Timer _keyTimer;
+    private readonly SynchronizationContext? _uiContext;
     private bool _lastRightAlt;
+    private bool _disposed;
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int vKey);
 
     private const int VkRMenu = 0xA5; // Right Alt — this pad has no Home/Guide button
 
-    public AgentForm()
+    public AgentContext()
     {
-        ShowInTaskbar = false;
-        WindowState = FormWindowState.Minimized;
-        Opacity = 0;
+        // Captured on the UI thread so pipe-thread events can be posted here.
+        _uiContext = SynchronizationContext.Current;
 
         var menu = new ContextMenuStrip();
         var exitItem = new ToolStripMenuItem("Exit Rumble Bridge Notifications");
-        exitItem.Click += (_, _) => Application.Exit();
+        exitItem.Click += (_, _) => ExitThread();
         menu.Items.Add(exitItem);
 
         _tray = new NotifyIcon
@@ -201,11 +209,18 @@ internal sealed class AgentForm : Form
 
     public void ShowToastOnUiThread(string title, string body)
     {
-        if (InvokeRequired)
+        if (_uiContext != null)
         {
-            BeginInvoke(() => ShowToastOnUiThread(title, body));
-            return;
+            _uiContext.Post(_ => ShowToastCore(title, body), null);
         }
+        else
+        {
+            ShowToastCore(title, body);
+        }
+    }
+
+    private void ShowToastCore(string title, string body)
+    {
         try
         {
             Program.ShowToast(title, body);
@@ -227,7 +242,15 @@ internal sealed class AgentForm : Form
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) _tray?.Dispose();
+        if (!_disposed)
+        {
+            _disposed = true;
+            if (disposing)
+            {
+                try { _keyTimer?.Stop(); _keyTimer?.Dispose(); } catch { /* ignore */ }
+                try { _tray.Visible = false; _tray.ContextMenuStrip?.Dispose(); _tray.Dispose(); } catch { /* ignore */ }
+            }
+        }
         base.Dispose(disposing);
     }
 }
